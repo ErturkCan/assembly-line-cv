@@ -207,7 +207,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
                     class_name=d.cls,
                     class_id=d.class_id,
                     confidence=round(d.confidence, 4),
-                    box=Box(x1=d.x1, y1=d.y1, x2=d.x2, y2=d.y2),
+                    box=Box(x1=round(d.x1, 1), y1=round(d.y1, 1), x2=round(d.x2, 1), y2=round(d.y2, 1)),
                 )
                 for d in detections
             ],
