@@ -97,6 +97,74 @@ def test_detect_rejects_large_upload():
     assert r.status_code == 413
 
 
+def _noise_png(width, height) -> bytes:
+    rng = np.random.default_rng(0)
+    ok, buf = cv2.imencode(".png", rng.integers(0, 255, (height, width, 3), dtype=np.uint8))
+    assert ok
+    return buf.tobytes()
+
+
+def test_oversized_content_length_rejected_before_endpoint():
+    stub = StubDetector()
+    app = create_app(Settings(max_upload_bytes=1024), detector=stub)
+    body = _noise_png(200, 200)  # about 120 KB, above 1 KB plus multipart allowance
+    assert len(body) > 1024 + 16 * 1024
+    with TestClient(app) as c:
+        r = c.post("/detect", files={"file": ("a.png", body, "image/png")})
+        text = c.get("/metrics").text
+    assert r.status_code == 413
+    assert stub.calls == 0
+    assert 'http_requests_total{method="POST",route="/detect",status="413"} 1.0' in text
+
+
+def test_declared_content_length_over_limit_is_rejected():
+    app = create_app(Settings(max_upload_bytes=1024), detector=StubDetector())
+    with TestClient(app) as c:
+        r = c.post("/detect", content=b"x" * 64, headers={"Content-Length": "999999999"})
+    assert r.status_code == 413
+
+
+def test_chunked_body_over_limit_is_aborted():
+    stub = StubDetector()
+    app = create_app(Settings(max_upload_bytes=1024), detector=stub)
+
+    def chunks():
+        for _ in range(64):
+            yield b"x" * 1024
+
+    with TestClient(app) as c:
+        r = c.post("/detect", content=chunks(), headers={"Content-Type": "multipart/form-data; boundary=b"})
+    assert r.status_code == 413
+    assert stub.calls == 0
+
+
+def test_oversized_dimensions_rejected_before_decode():
+    stub = StubDetector()
+    # 5000x5000 single-channel zeros compress to a few KB but would decode to 25 M pixels.
+    ok, buf = cv2.imencode(".png", np.zeros((5000, 5000), dtype=np.uint8))
+    assert ok and len(buf) < 100_000
+    with TestClient(create_app(detector=stub)) as c:
+        r = c.post("/detect", files={"file": ("bomb.png", buf.tobytes(), "image/png")})
+    assert r.status_code == 413
+    assert "5000x5000" in r.json()["detail"]
+    assert stub.calls == 0
+
+
+def test_pixel_limit_is_configurable():
+    app = create_app(Settings(max_image_pixels=100 * 100), detector=StubDetector())
+    with TestClient(app) as c:
+        assert c.post("/detect", files={"file": ("a.png", _png(100, 100), "image/png")}).status_code == 200
+        assert c.post("/detect", files={"file": ("a.png", _png(101, 100), "image/png")}).status_code == 413
+
+
+def test_normal_image_still_accepted_with_limits():
+    app = create_app(Settings(max_upload_bytes=1024 * 1024), detector=StubDetector())
+    with TestClient(app) as c:
+        r = c.post("/detect", files={"file": ("a.png", _noise_png(200, 200), "image/png")})
+    assert r.status_code == 200
+    assert (r.json()["width"], r.json()["height"]) == (200, 200)
+
+
 def test_request_id_is_echoed(client):
     assert client.get("/healthz", headers={"X-Request-ID": "abc123"}).headers["x-request-id"] == "abc123"
     assert len(client.get("/healthz").headers["x-request-id"]) == 32

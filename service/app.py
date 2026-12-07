@@ -3,21 +3,30 @@
 Run with:  uvicorn --factory service.app:build --host 0.0.0.0 --port 8000 --no-access-log
 """
 
+import io
 import logging
+import os
 import threading
 import time
 import uuid
+import warnings
 from contextlib import asynccontextmanager
 from typing import Annotated
+
+# Backstop for decompression bombs: OpenCV refuses to allocate images above this size.
+# Must be set before cv2 is imported. The header check in /detect is the primary guard.
+os.environ.setdefault("CV_IO_MAX_IMAGE_PIXELS", str(4096 * 4096))
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
+from PIL import Image
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from service.config import Settings
+from service.limits import MULTIPART_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from service.log import configure_logging
 from service.metrics import Metrics
 from service.model import Detector, load_detector
@@ -50,7 +59,20 @@ class DetectResponse(BaseModel):
 def _route_label(request: Request) -> str:
     # Use the route template, not the raw path, so label cardinality stays bounded.
     route = request.scope.get("route")
-    return getattr(route, "path", "unmatched")
+    if route is not None:
+        return route.path
+    # Requests rejected by middleware never reach the router; label them only if the
+    # path is a known route, otherwise fold them into one bucket.
+    known = {getattr(r, "path", None) for r in request.app.routes}
+    return request.url.path if request.url.path in known else "unmatched"
+
+
+def read_image_size(data: bytes) -> tuple[int, int]:
+    """Width and height from the image header, without decoding any pixels."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        with Image.open(io.BytesIO(data)) as img:
+            return img.size
 
 
 def create_app(settings: Settings | None = None, detector: Detector | None = None) -> FastAPI:
@@ -83,6 +105,9 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
     app.state.model_state = "ready" if detector else "loading"
     app.state.loader = None
     app.state.metrics = metrics
+    # Added before the observe middleware so it sits inside it and rejected uploads still
+    # show up in logs and metrics.
+    app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=settings.max_upload_bytes + MULTIPART_OVERHEAD_BYTES)
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
@@ -135,7 +160,22 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         data = file.file.read(settings.max_upload_bytes + 1)
         if len(data) > settings.max_upload_bytes:
             raise HTTPException(status_code=413, detail=f"image larger than {settings.max_upload_bytes} bytes")
-        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) if data else None
+        if not data:
+            raise HTTPException(status_code=400, detail="empty upload")
+        # Check dimensions from the header first: a small compressed file can expand to a
+        # huge pixel buffer, so never hand an unchecked image to the decoder.
+        try:
+            width, height = read_image_size(data)
+        except Image.DecompressionBombError:
+            raise HTTPException(status_code=413, detail="image dimensions too large") from None
+        except Exception:
+            raise HTTPException(status_code=400, detail="could not decode image") from None
+        if width * height > settings.max_image_pixels:
+            raise HTTPException(
+                status_code=413,
+                detail=f"image is {width}x{height}, limit is {settings.max_image_pixels} pixels",
+            )
+        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
         if image is None:
             raise HTTPException(status_code=400, detail="could not decode image")
 
