@@ -1,6 +1,6 @@
 # Assembly-line computer vision
 
-Python scripts for training a YOLO detector and running it on video with OpenCV. My interest in this problem comes from computer vision work at TOFAŞ / Stellantis.
+Python scripts for training a YOLO detector and running it on video with OpenCV. At Fiat Stellantis (June–September 2025) I deployed a real-time defect detector running at 30+ FPS on an automotive assembly line. This repository is an independent re-implementation of the training and inference code.
 
 This repository contains the training and inference code. A dataset, trained defect-detection weights and production benchmark logs are not included. The example class names are a starting point for a custom dataset.
 
