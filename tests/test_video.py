@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+
 from detect import run
 
 
@@ -14,7 +15,11 @@ class VideoTests(unittest.TestCase):
         capture = Mock()
         capture.isOpened.return_value = True
         capture.read.return_value = (False, None)
-        with patch("detect.YOLO"), patch("detect.DetectionLogger"), patch("detect.cv2.VideoCapture", return_value=capture):
+        with (
+            patch("detect.YOLO"),
+            patch("detect.DetectionLogger"),
+            patch("detect.cv2.VideoCapture", return_value=capture),
+        ):
             self.assertEqual(run("input.mp4", "weights.pt", display=False), 0)
         capture.release.assert_called_once()
 

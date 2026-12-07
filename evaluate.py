@@ -1,5 +1,6 @@
 import argparse
 import json
+
 from ultralytics import YOLO
 
 

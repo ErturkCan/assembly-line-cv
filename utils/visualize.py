@@ -1,5 +1,4 @@
 import cv2
-import numpy as np
 
 # Color per defect class (BGR)
 CLASS_COLORS = {

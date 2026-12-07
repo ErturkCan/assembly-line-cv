@@ -1,5 +1,5 @@
 import argparse
-from pathlib import Path
+
 from ultralytics import YOLO
 
 
@@ -19,7 +19,7 @@ def train(data_yaml, model_name, epochs, img_size, batch_size, output_dir):
         plots=True,
     )
 
-    print(f"\nTraining complete.")
+    print("\nTraining complete.")
     print(f"Best weights saved to: {model.trainer.best}")
     score = results.results_dict.get('metrics/mAP50(B)')
     print(f"mAP@0.5: {score:.4f}" if score is not None else 'mAP@0.5: unavailable')

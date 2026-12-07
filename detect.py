@@ -4,8 +4,9 @@ from pathlib import Path
 
 import cv2
 from ultralytics import YOLO
-from utils.visualize import draw_detections
+
 from utils.logger import DetectionLogger
+from utils.visualize import draw_detections
 
 
 def run(source, model_path, conf_threshold=0.4, save_output=None, display=True):

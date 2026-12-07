@@ -1,0 +1,10 @@
+# Inference service and model runtime. The Docker image installs only this file.
+ultralytics==8.4.230
+opencv-python==5.1.0.95
+numpy==2.4.6
+torch==2.15.0
+torchvision==0.29.2
+fastapi==0.165.2
+uvicorn==0.56.0
+prometheus-client==0.26.0
+python-multipart==0.0.34
