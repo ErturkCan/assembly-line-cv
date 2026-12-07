@@ -20,6 +20,7 @@ class StubDetector:
 
     def predict(self, image):
         self.calls += 1
+        self.last_image = image
         return [
             Detection("scratch", 0, 0.91, 10.0, 12.0, 40.0, 30.0),
             Detection("dent", 1, 0.55, 5.0, 5.0, 20.0, 25.0),
@@ -163,6 +164,30 @@ def test_normal_image_still_accepted_with_limits():
         r = c.post("/detect", files={"file": ("a.png", _noise_png(200, 200), "image/png")})
     assert r.status_code == 200
     assert (r.json()["width"], r.json()["height"]) == (200, 200)
+
+
+def test_decoded_shape_is_checked_after_decode(monkeypatch):
+    # Simulate a file whose header passes the size check but decodes larger than the limit.
+    import service.app as app_module
+
+    stub = StubDetector()
+    huge = np.broadcast_to(np.zeros(3, dtype=np.uint8), (5000, 5000, 3))  # a view, no allocation
+    monkeypatch.setattr(app_module.np, "asarray", lambda _img: huge)
+    with TestClient(create_app(detector=stub)) as c:
+        r = c.post("/detect", files={"file": ("a.png", _png(64, 48), "image/png")})
+    assert r.status_code == 413
+    assert stub.calls == 0
+
+
+def test_detector_receives_bgr_image(client):
+    red_bgr = np.zeros((8, 8, 3), dtype=np.uint8)
+    red_bgr[:, :, 2] = 255
+    ok, buf = cv2.imencode(".png", red_bgr)
+    assert ok
+    stub = client.app.state.detector
+    assert client.post("/detect", files={"file": ("r.png", buf.tobytes(), "image/png")}).status_code == 200
+    assert stub.last_image.shape == (8, 8, 3)
+    assert stub.last_image[0, 0].tolist() == [0, 0, 255]
 
 
 def test_request_id_is_echoed(client):

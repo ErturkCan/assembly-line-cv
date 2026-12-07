@@ -10,5 +10,5 @@ select = ["E", "F", "W", "I", "B", "UP"]
 testpaths = ["tests"]
 
 [tool.ruff.lint.per-file-ignores]
-# Sets CV_IO_MAX_IMAGE_PIXELS before importing cv2.
+# Sets CV_IO_MAX_IMAGE_PIXELS before anything imports cv2.
 "service/app.py" = ["E402"]

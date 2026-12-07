@@ -13,19 +13,19 @@ import warnings
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-# Backstop for decompression bombs: OpenCV refuses to allocate images above this size.
-# Must be set before cv2 is imported. The header check in /detect is the primary guard.
-os.environ.setdefault("CV_IO_MAX_IMAGE_PIXELS", str(4096 * 4096))
+from service.config import Settings
 
-import cv2
+# Backstop: /detect decodes with Pillow, but OpenCV is still loaded by Ultralytics. Cap its
+# image decoder at the same configured limit. Must be set before cv2 is first imported.
+os.environ.setdefault("CV_IO_MAX_IMAGE_PIXELS", os.getenv("MAX_IMAGE_PIXELS", str(Settings.max_image_pixels)))
+
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
-from PIL import Image
+from PIL import Image, ImageOps
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
-from service.config import Settings
 from service.limits import MULTIPART_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from service.log import configure_logging
 from service.metrics import Metrics
@@ -67,18 +67,36 @@ def _route_label(request: Request) -> str:
     return request.url.path if request.url.path in known else "unmatched"
 
 
-def read_image_size(data: bytes) -> tuple[int, int]:
-    """Width and height from the image header, without decoding any pixels."""
+class ImageTooLarge(Exception):
+    def __init__(self, width: int, height: int, limit: int):
+        super().__init__(f"image is {width}x{height}, limit is {limit} pixels")
+
+
+def decode_image(data: bytes, max_pixels: int) -> np.ndarray:
+    """Decode an upload to a BGR array, checking size before and after decoding.
+
+    The same library (Pillow) reads the header and decodes the pixels, so the size that
+    was checked is the size that gets allocated. Raises ImageTooLarge or a Pillow error.
+    """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", Image.DecompressionBombWarning)
         with Image.open(io.BytesIO(data)) as img:
-            return img.size
+            width, height = img.size
+            if width * height > max_pixels:
+                raise ImageTooLarge(width, height, max_pixels)
+            rgb = ImageOps.exif_transpose(img).convert("RGB")
+    array = np.asarray(rgb)
+    if array.ndim != 3 or array.shape[0] * array.shape[1] > max_pixels:
+        raise ImageTooLarge(array.shape[1], array.shape[0], max_pixels)
+    return np.ascontiguousarray(array[:, :, ::-1])  # RGB to BGR, the order OpenCV and YOLO expect
 
 
 def create_app(settings: Settings | None = None, detector: Detector | None = None) -> FastAPI:
     """Build the app. Pass `detector` to skip loading weights (used by tests)."""
     settings = settings or Settings()
     metrics = Metrics()
+    # Pillow's own bomb guard is process-wide; align it with the configured limit.
+    Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
 
     def _load() -> None:
         loaded = load_detector(settings.model_path, settings.conf_threshold, settings.img_size, settings.device)
@@ -162,22 +180,14 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             raise HTTPException(status_code=413, detail=f"image larger than {settings.max_upload_bytes} bytes")
         if not data:
             raise HTTPException(status_code=400, detail="empty upload")
-        # Check dimensions from the header first: a small compressed file can expand to a
-        # huge pixel buffer, so never hand an unchecked image to the decoder.
+        # A small compressed file can expand to a huge pixel buffer, so the size is checked
+        # from the header before decoding and again on the decoded array.
         try:
-            width, height = read_image_size(data)
-        except Image.DecompressionBombError:
-            raise HTTPException(status_code=413, detail="image dimensions too large") from None
+            image = decode_image(data, settings.max_image_pixels)
+        except (ImageTooLarge, Image.DecompressionBombError) as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from None
         except Exception:
             raise HTTPException(status_code=400, detail="could not decode image") from None
-        if width * height > settings.max_image_pixels:
-            raise HTTPException(
-                status_code=413,
-                detail=f"image is {width}x{height}, limit is {settings.max_image_pixels} pixels",
-            )
-        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if image is None:
-            raise HTTPException(status_code=400, detail="could not decode image")
 
         start = time.perf_counter()
         detections = detector.predict(image)
