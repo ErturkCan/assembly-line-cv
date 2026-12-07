@@ -14,3 +14,6 @@ eval_results.json
 *.mp4
 data/synthetic/
 models/
+weights/
+data/neu-det/
+data/neu-det-yolo/

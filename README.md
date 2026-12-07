@@ -159,6 +159,23 @@ I ran that command once on the Apple M4 Pro (MPS). It trained YOLOv8n from rando
 
 **These are synthetic-data results.** Train and validation images come from the same generator, so the scores show that the training and evaluation code works end to end. They do not predict accuracy on real parts. Thin scratches are the hardest class at 320 px. The trained weights are not committed.
 
+## Public data and weights (optional)
+
+Nothing here is downloaded by the tests, CI or the Docker build. Both items go into gitignored folders and are never committed.
+
+| Item | Source | Size | License or terms |
+|---|---|---|---|
+| `yolov8n.pt` (COCO-pretrained) | [Ultralytics assets release v8.3.0](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt) | 6,549,796 bytes | AGPL-3.0 |
+| NEU-DET (steel surface defects, VOC XML boxes) | [Official NEU page, Kechen Song](https://faculty.neu.edu.cn/songkc/en/zhym/263264/list/index.htm), Google Drive or Baidu Pan links | 1,800 grayscale 200x200 images, six classes; archive size not checked | No formal license; the authors ask for citation of their papers, including He et al., IEEE TIM 2020 |
+
+```bash
+python scripts/download_weights.py                        # writes weights/yolov8n.pt, checks the size
+python neu_to_yolo.py --src data/neu-det --out data/neu-det-yolo
+python train.py --data data/neu-det-yolo/data.yaml --model weights/yolov8n.pt --imgsz 224 --device mps --no-plots
+```
+
+NEU-DET is only offered through Google Drive and Baidu Pan links, so I have not scripted its download. Unpack it by hand under `data/neu-det/`. `neu_to_yolo.py` searches that folder for the XML annotations, matches each to its image, maps the six class names to ids and writes a seeded 80/20 split with a `data.yaml`. I have not trained on NEU-DET in this repository, so there are no public-dataset metrics here.
+
 ## Code
 
 ### Public sample
@@ -181,6 +198,7 @@ The command may download the pretrained weights. Output and actual detection rec
 - `service/`: FastAPI app, model wrapper, metrics, upload limits and JSON logging.
 - `benchmark.py`: latency and FPS on a synthetic video.
 - `synthetic_defects.py`: procedural YOLO dataset generator.
+- `neu_to_yolo.py`, `scripts/download_weights.py`: optional public data and weights.
 - `utils/`: bounding-box drawing, detection logs and augmentation helpers.
 
 The FPS overlay in `detect.py` measures the whole loop, including display and logging. It is not a standalone model benchmark. Evaluation results depend on the data split, checkpoint and hardware used.
@@ -193,4 +211,4 @@ ruff check .
 pytest -q
 ```
 
-The tests cover the API with a stub model (health, readiness without a model, `/detect` response shape, upload and pixel limits, metrics format), the benchmark helpers, the generator's label format and the video loop in `detect.py`. One test builds YOLOv8n from its config to check the real model wrapper; nothing downloads weights or data. GitHub Actions runs the same commands on Python 3.11 and 3.12 with CPU-only torch.
+The tests cover the API with a stub model (health, readiness without a model, `/detect` response shape, upload and pixel limits, metrics format), the benchmark helpers, the generator's label format, the NEU-DET converter on small fake annotations and the video loop in `detect.py`. One test builds YOLOv8n from its config to check the real model wrapper; nothing downloads weights or data. GitHub Actions runs the same commands on Python 3.11 and 3.12 with CPU-only torch.
