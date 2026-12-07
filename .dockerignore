@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.pytest_cache
+.ruff_cache
+**/__pycache__
+runs
+data
+demo
+docs
+tests
+*.pt
+*.mp4
+*.log
